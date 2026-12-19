@@ -92,7 +92,7 @@ export default function App() {
   };
 
   return (
-    <div style={{ width: '100vw', height: '100vh', position: 'relative', fontFamily: 'system-ui' }}>
+    <div style={{ width: '100vw', height: '100dvh', position: 'relative', fontFamily: 'system-ui' }}>
       <Canvas camera={{ position: [0, 8, 14], fov: 50 }}>
         <ProvingGround vehicle={vehicle} surfaceKey={surfaceKey} controls={controls} onTelemetry={setTelemetry} audio={audio} />
       </Canvas>
@@ -109,7 +109,7 @@ export default function App() {
         </div>
       </div>
 
-      <div style={{ position: 'absolute', bottom: 18, left: 18, right: 18, display: 'flex', justifyContent: 'space-between' }}>
+      <div style={{ position: 'absolute', bottom: 28, left: 18, right: 18, display: 'flex', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', gap: 10 }}>
           <button onPointerDown={hold('left', 1)} onPointerUp={hold('left', 0)} onPointerLeave={hold('left', 0)}>LEFT</button>
           <button onPointerDown={hold('right', 1)} onPointerUp={hold('right', 0)} onPointerLeave={hold('right', 0)}>RIGHT</button>
