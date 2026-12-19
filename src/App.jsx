@@ -5,101 +5,183 @@ import { SURFACES, VEHICLES } from './data/vehicles';
 import { TireAudioEngine } from './audio/tireAudio';
 
 const CAR_STYLES = {
-  'corolla-wxb':   { color: '#e2e8f0', width: 1.78, height: 0.55, length: 4.35, cabinH: 0.48, cabinL: 2.1, wheelR: 0.33, rideH: 0.36 },
-  'corolla-s':     { color: '#dc2626', width: 1.76, height: 0.56, length: 4.54, cabinH: 0.50, cabinL: 2.1, wheelR: 0.32, rideH: 0.38 },
-  'a4-quattro':    { color: '#334155', width: 1.84, height: 0.54, length: 4.72, cabinH: 0.47, cabinL: 2.2, wheelR: 0.35, rideH: 0.36 },
-  'expedition-xl': { color: '#1e3a8a', width: 2.03, height: 0.85, length: 5.33, cabinH: 0.72, cabinL: 3.3, wheelR: 0.42, rideH: 0.52 },
-  'lc-v8':         { color: '#0f172a', width: 1.98, height: 0.86, length: 4.95, cabinH: 0.74, cabinL: 3.1, wheelR: 0.42, rideH: 0.54 },
+  'corolla-wxb':   { color: '#f1f5f9', accent: '#0f172a', width: 1.78, height: 0.50, length: 4.35, cabinH: 0.44, cabinL: 2.0, wheelR: 0.33, rideH: 0.32, cyl: 4, turbo: false, hybrid: true },
+  'corolla-s':     { color: '#dc2626', accent: '#1e293b', width: 1.76, height: 0.52, length: 4.54, cabinH: 0.46, cabinL: 2.0, wheelR: 0.32, rideH: 0.34, cyl: 4, turbo: false, hybrid: false },
+  'a4-quattro':    { color: '#1e293b', accent: '#94a3b8', width: 1.84, height: 0.49, length: 4.72, cabinH: 0.43, cabinL: 2.1, wheelR: 0.35, rideH: 0.31, cyl: 4, turbo: true,  hybrid: false },
+  'expedition-xl': { color: '#1d4ed8', accent: '#0f172a', width: 2.03, height: 0.80, length: 5.33, cabinH: 0.68, cabinL: 3.2, wheelR: 0.42, rideH: 0.48, cyl: 6, turbo: true,  hybrid: false },
+  'lc-v8':         { color: '#0f172a', accent: '#cbd5e1', width: 1.98, height: 0.82, length: 4.95, cabinH: 0.70, cabinL: 3.0, wheelR: 0.42, rideH: 0.50, cyl: 8, turbo: false, hybrid: false },
 };
 
 function EngineAudio() {
-  const ctxRef = useRef(null);
-  const oscRef = useRef(null);
-  const gainRef = useRef(null);
+  const ref = useRef(null);
 
   return {
     unlock() {
-      if (ctxRef.current) {
-        if (ctxRef.current.state === 'suspended') ctxRef.current.resume();
+      if (ref.current) {
+        if (ref.current.ctx.state === 'suspended') ref.current.ctx.resume();
         return;
       }
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+
+      // Primary + sub-harmonic oscillators (firing-order voice)
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const sub = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+      sub.type = 'sine';
+
       const filter = ctx.createBiquadFilter();
-      osc.type = 'sawtooth';
-      osc.frequency.value = 65;
       filter.type = 'lowpass';
-      filter.frequency.value = 320;
-      gain.gain.value = 0.0;
-      osc.connect(filter).connect(gain).connect(ctx.destination);
-      osc.start();
-      ctxRef.current = ctx;
-      oscRef.current = osc;
-      gainRef.current = gain;
+      filter.frequency.value = 380;
+      filter.Q.value = 1.8;
+
+      const engGain = ctx.createGain();
+      engGain.gain.value = 0;
+
+      // Turbo whistle
+      const turboOsc = ctx.createOscillator();
+      turboOsc.type = 'sine';
+      turboOsc.frequency.value = 1800;
+      const turboGain = ctx.createGain();
+      turboGain.gain.value = 0;
+
+      // Gravel / surface scrub noise (always reactive)
+      const bufSize = ctx.sampleRate * 1.5;
+      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      noise.loop = true;
+      const nFilter = ctx.createBiquadFilter();
+      nFilter.type = 'bandpass';
+      nFilter.frequency.value = 800;
+      nFilter.Q.value = 1.1;
+      const nGain = ctx.createGain();
+      nGain.gain.value = 0;
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      sub.connect(filter);
+      filter.connect(engGain).connect(ctx.destination);
+      turboOsc.connect(turboGain).connect(ctx.destination);
+      noise.connect(nFilter).connect(nGain).connect(ctx.destination);
+
+      osc1.start();
+      osc2.start();
+      sub.start();
+      turboOsc.start();
+      noise.start();
+
+      ref.current = { ctx, osc1, osc2, sub, filter, engGain, turboOsc, turboGain, nFilter, nGain };
     },
-    update(rpmNorm, throttle) {
-      if (!ctxRef.current || !oscRef.current || !gainRef.current) return;
-      const now = ctxRef.current.currentTime;
-      oscRef.current.frequency.setTargetAtTime(55 + rpmNorm * 145, now, 0.05);
-      gainRef.current.gain.setTargetAtTime(0.03 + throttle * 0.07, now, 0.05);
+    update(rpm, throttle, speedKmh, slip, surfaceKey, style) {
+      const a = ref.current;
+      if (!a) return;
+      const now = a.ctx.currentTime;
+      const baseHz = (rpm / 60) * (style.cyl / 2);
+
+      a.osc1.frequency.setTargetAtTime(style.hybrid && speedKmh < 18 ? 140 + speedKmh * 18 : baseHz * 0.5, now, 0.04);
+      a.osc2.frequency.setTargetAtTime(baseHz, now, 0.04);
+      a.sub.frequency.setTargetAtTime(baseHz * 0.25, now, 0.04);
+
+      const load = 0.25 + throttle * 0.75;
+      a.filter.frequency.setTargetAtTime(220 + (rpm / 6500) * 1100 * load, now, 0.05);
+      a.engGain.gain.setTargetAtTime((style.hybrid && speedKmh < 12 ? 0.03 : 0.065) * load, now, 0.05);
+
+      // Turbo whistle
+      const tAmt = style.turbo ? Math.max(0, (rpm - 2000) / 4500) * throttle : 0;
+      a.turboOsc.frequency.setTargetAtTime(1600 + tAmt * 2600, now, 0.06);
+      a.turboGain.gain.setTargetAtTime(tAmt * 0.04, now, 0.06);
+
+      // Surface gravel / ice / tarmac slip audio
+      const moving = Math.min(1, speedKmh / 25);
+      const isGravel = surfaceKey === 'gravel';
+      const isIce = surfaceKey === 'ice';
+      const baseScrub = isGravel ? moving * 0.14 : isIce ? moving * 0.05 : 0;
+      const slipBoost = Math.min(0.26, slip * (isGravel ? 0.08 : 0.05));
+      a.nFilter.frequency.setTargetAtTime(isGravel ? 520 + speedKmh * 6 : isIce ? 1400 : 1900, now, 0.05);
+      a.nGain.gain.setTargetAtTime(baseScrub + slipBoost, now, 0.04);
     },
   };
 }
 
 function CarModel({ style, wheelFL, wheelFR, wheelRL, wheelRR, bodyTiltRef, braking }) {
   const xOff = style.width * 0.48;
-  const zFront = style.length * 0.31;
-  const zRear = -style.length * 0.31;
+  const zFront = style.length * 0.30;
+  const zRear = -style.length * 0.30;
 
   const WheelMesh = ({ innerRef }) => (
     <group ref={innerRef}>
       <mesh rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[style.wheelR, style.wheelR, 0.24, 16]} />
+        <cylinderGeometry args={[style.wheelR, style.wheelR, 0.24, 14]} />
         <meshStandardMaterial color="#111827" roughness={0.9} />
       </mesh>
       <mesh rotation={[0, 0, Math.PI / 2]}>
         <cylinderGeometry args={[style.wheelR * 0.62, style.wheelR * 0.62, 0.26, 8]} />
-        <meshStandardMaterial color="#94a3b8" metalness={0.7} roughness={0.3} />
+        <meshStandardMaterial color="#cbd5e1" metalness={0.65} roughness={0.28} />
       </mesh>
     </group>
   );
 
   return (
     <group>
-      {/* Sprung Body (pitch & roll suspension) */}
       <group ref={bodyTiltRef} position={[0, style.rideH + style.height * 0.5, 0]}>
-        <mesh castShadow>
+        {/* Lower body + sculpted bumper trim */}
+        <mesh>
           <boxGeometry args={[style.width, style.height, style.length]} />
-          <meshStandardMaterial color={style.color} metalness={0.45} roughness={0.35} />
+          <meshStandardMaterial color={style.color} metalness={0.4} roughness={0.35} />
         </mesh>
-        <mesh position={[0, style.height * 0.5 + style.cabinH * 0.48, -style.length * 0.06]} castShadow>
-          <boxGeometry args={[style.width * 0.84, style.cabinH, style.cabinL]} />
-          <meshStandardMaterial color="#0f172a" roughness={0.15} metalness={0.8} />
+        <mesh position={[0, -style.height * 0.42, 0]}>
+          <boxGeometry args={[style.width * 1.02, 0.12, style.length * 1.02]} />
+          <meshStandardMaterial color={style.accent} roughness={0.6} />
         </mesh>
-        {/* Headlights (+Z is forward) */}
-        <mesh position={[-style.width * 0.33, 0.05, style.length * 0.5 + 0.01]}>
-          <boxGeometry args={[0.35, 0.14, 0.04]} />
-          <meshStandardMaterial color="#fef08a" emissive="#fef08a" emissiveIntensity={1.5} />
+        {/* Cabin roof */}
+        <mesh position={[0, style.height * 0.5 + style.cabinH * 0.46, -style.length * 0.07]}>
+          <boxGeometry args={[style.width * 0.80, style.cabinH, style.cabinL]} />
+          <meshStandardMaterial color={style.color} metalness={0.4} roughness={0.35} />
         </mesh>
-        <mesh position={[style.width * 0.33, 0.05, style.length * 0.5 + 0.01]}>
-          <boxGeometry args={[0.35, 0.14, 0.04]} />
-          <meshStandardMaterial color="#fef08a" emissive="#fef08a" emissiveIntensity={1.5} />
+        {/* Sloped rear & front glass */}
+        <mesh position={[0, style.height * 0.5 + style.cabinH * 0.40, -style.length * 0.07 - style.cabinL * 0.52]} rotation={[0.45, 0, 0]}>
+          <boxGeometry args={[style.width * 0.74, style.cabinH * 0.9, 0.06]} />
+          <meshStandardMaterial color="#0f172a" roughness={0.1} metalness={0.85} />
         </mesh>
-        {/* Brake Lights (-Z is rear) */}
-        <mesh position={[-style.width * 0.33, 0.06, -style.length * 0.5 - 0.01]}>
-          <boxGeometry args={[0.38, 0.14, 0.04]} />
-          <meshStandardMaterial color="#ef4444" emissive="#ef4444" emissiveIntensity={braking ? 3 : 0.4} />
+        <mesh position={[0, style.height * 0.5 + style.cabinH * 0.40, -style.length * 0.07 + style.cabinL * 0.52]} rotation={[-0.45, 0, 0]}>
+          <boxGeometry args={[style.width * 0.74, style.cabinH * 0.9, 0.06]} />
+          <meshStandardMaterial color="#0f172a" roughness={0.1} metalness={0.85} />
         </mesh>
-        <mesh position={[style.width * 0.33, 0.06, -style.length * 0.5 - 0.01]}>
-          <boxGeometry args={[0.38, 0.14, 0.04]} />
-          <meshStandardMaterial color="#ef4444" emissive="#ef4444" emissiveIntensity={braking ? 3 : 0.4} />
+        {/* Side mirrors */}
+        <mesh position={[-style.width * 0.52, style.height * 0.48, style.length * 0.12]}>
+          <boxGeometry args={[0.18, 0.1, 0.14]} />
+          <meshStandardMaterial color={style.color} />
+        </mesh>
+        <mesh position={[style.width * 0.52, style.height * 0.48, style.length * 0.12]}>
+          <boxGeometry args={[0.18, 0.1, 0.14]} />
+          <meshStandardMaterial color={style.color} />
+        </mesh>
+        {/* Brake lights */}
+        <mesh position={[-style.width * 0.34, 0.04, -style.length * 0.51 - 0.01]}>
+          <boxGeometry args={[0.38, 0.11, 0.04]} />
+          <meshBasicMaterial color={braking ? '#ff2a2a' : '#7f1d1d'} />
+        </mesh>
+        <mesh position={[style.width * 0.34, 0.04, -style.length * 0.51 - 0.01]}>
+          <boxGeometry args={[0.38, 0.11, 0.04]} />
+          <meshBasicMaterial color={braking ? '#ff2a2a' : '#7f1d1d'} />
+        </mesh>
+        {/* Twin exhaust tips */}
+        <mesh position={[-style.width * 0.28, -style.height * 0.44, -style.length * 0.52]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.055, 0.055, 0.12, 8]} />
+          <meshStandardMaterial color="#64748b" metalness={0.8} roughness={0.2} />
+        </mesh>
+        <mesh position={[style.width * 0.28, -style.height * 0.44, -style.length * 0.52]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.055, 0.055, 0.12, 8]} />
+          <meshStandardMaterial color="#64748b" metalness={0.8} roughness={0.2} />
         </mesh>
       </group>
 
-      {/* Unsprung Wheels */}
       <group position={[-xOff, style.wheelR, zFront]}><WheelMesh innerRef={wheelFL} /></group>
       <group position={[xOff, style.wheelR, zFront]}><WheelMesh innerRef={wheelFR} /></group>
       <group position={[-xOff, style.wheelR, zRear]}><WheelMesh innerRef={wheelRL} /></group>
@@ -141,32 +223,28 @@ function ProvingGround({ vehicle, surfaceKey, controlsRef, onTelemetry, tireAudi
     const vFwd = s.vx * fwdX + s.vz * fwdZ;
     const vLat = s.vx * rightX + s.vz * rightZ;
 
-    // Smooth steering angle
     const targetSteer = (c.left - c.right) * 0.45;
-    s.steer += (targetSteer - s.steer) * Math.min(1, dt * 10);
+    s.steer += (targetSteer - s.steer) * Math.min(1, dt * 11);
 
-    // Load-sensitive grip
     const loadFactor = Math.max(0.68, 1 - ((vehicle.massKg - 1250) / 2200) * surface.loadSensitivity);
     const effectiveMu = surface.mu * loadFactor;
 
-    // Real-feeling acceleration, braking & reverse
-    const maxAccel = (vehicle.peakPowerKw * 1000) / vehicle.massKg * 0.11;
+    const maxAccel = (vehicle.peakPowerKw * 1000) / vehicle.massKg * 0.13;
     let aFwd = 0;
-    if (c.throttle > 0) aFwd += maxAccel * effectiveMu * 1.15;
+    if (c.throttle > 0) aFwd += maxAccel * effectiveMu * 1.25;
     if (c.brake > 0) {
-      if (vFwd > 0.6) aFwd -= 16 * effectiveMu;
-      else aFwd -= maxAccel * 0.65 * effectiveMu; // reverse gear
+      if (vFwd > 0.6) aFwd -= 18 * effectiveMu;
+      else aFwd -= maxAccel * 0.65 * effectiveMu;
     }
-    // Aero + rolling drag
-    aFwd -= vFwd * (0.18 + Math.abs(vFwd) * 0.012);
+    aFwd -= vFwd * (0.14 + Math.abs(vFwd) * 0.01);
 
-    const nextVFwd = Math.max(-14, Math.min(58, vFwd + aFwd * dt));
-    const nextVLat = vLat * Math.exp(-effectiveMu * 5.8 * dt);
+    const nextVFwd = Math.max(-15, Math.min(62, vFwd + aFwd * dt));
+    const nextVLat = vLat * Math.exp(-effectiveMu * 4.2 * dt);
 
     const speed = Math.hypot(nextVFwd, nextVLat);
     if (Math.abs(nextVFwd) > 0.15) {
-      const turnFactor = (nextVFwd >= 0 ? 1 : -1) * Math.min(1, Math.abs(nextVFwd) / 5);
-      s.yaw += s.steer * turnFactor * 2.4 * dt * (1 / (1 + speed * 0.025));
+      const turnFactor = (nextVFwd >= 0 ? 1 : -1) * Math.min(1, Math.abs(nextVFwd) / 4.5);
+      s.yaw += s.steer * turnFactor * 2.6 * dt * (1 / (1 + speed * 0.022));
     }
 
     const nFwdX = Math.sin(s.yaw);
@@ -179,19 +257,14 @@ function ProvingGround({ vehicle, surfaceKey, controlsRef, onTelemetry, tireAudi
     s.x += s.vx * dt;
     s.z += s.vz * dt;
 
-    // Automatic gears + RPM
     const speedKmh = Math.abs(nextVFwd) * 3.6;
     const gear = nextVFwd < -0.5 ? 'R' : Math.min(vehicle.gearRatios.length, Math.max(1, Math.ceil(speedKmh / 28)));
-    const gearSpan = 28;
-    const rpmNorm = gear === 'R' ? Math.min(1, speedKmh / 40) : Math.min(1, ((speedKmh % gearSpan) / gearSpan) * 0.8 + 0.18);
+    const rpmNorm = gear === 'R' ? Math.min(1, speedKmh / 40) : Math.min(1, ((speedKmh % 28) / 28) * 0.8 + 0.18);
     s.rpm = 900 + rpmNorm * 5600;
 
-    // Wheel spin & suspension lean
     s.wheelSpin += (nextVFwd / style.wheelR) * dt;
-    const targetPitch = -aFwd * 0.008;
-    const targetRoll = -nextVLat * 0.025;
-    s.pitch += (targetPitch - s.pitch) * Math.min(1, dt * 8);
-    s.roll += (targetRoll - s.roll) * Math.min(1, dt * 8);
+    s.pitch += (-aFwd * 0.008 - s.pitch) * Math.min(1, dt * 8);
+    s.roll += (-nextVLat * 0.028 - s.roll) * Math.min(1, dt * 8);
 
     if (carRef.current) {
       carRef.current.position.set(s.x, 0, s.z);
@@ -212,58 +285,39 @@ function ProvingGround({ vehicle, surfaceKey, controlsRef, onTelemetry, tireAudi
       wheelRR.current.children[0].rotation.x = s.wheelSpin;
     }
 
-    // Smooth chase camera behind car (-Z local)
-    const camDist = style.length * 1.9 + 2.8;
-    const camH = style.height * 2.2 + 2.4;
+    const camDist = style.length * 1.65 + 2.4;
+    const camH = style.height * 2.0 + 2.0;
     camTarget.set(s.x - nFwdX * camDist, camH, s.z - nFwdZ * camDist);
-    camera.position.lerp(camTarget, Math.min(1, dt * 6.5));
-    lookTarget.set(s.x + nFwdX * 3, 1.0, s.z + nFwdZ * 3);
+    camera.position.lerp(camTarget, Math.min(1, dt * 8));
+    lookTarget.set(s.x + nFwdX * 3.5, 0.9, s.z + nFwdZ * 3.5);
     camera.lookAt(lookTarget);
 
-    // Audio
     const absLat = Math.abs(nextVLat);
-    tireAudio.update(absLat, surface);
-    engineAudio.update(rpmNorm, c.throttle);
+    const totalSlip = absLat + (c.throttle > 0 && surfaceKey !== 'tarmac' ? 2.5 : 0);
+    tireAudio.update(totalSlip, surface);
+    engineAudio.update(s.rpm, c.throttle, speedKmh, totalSlip, surfaceKey, style);
 
-    // Throttle React telemetry updates (~15Hz)
     s.timer += dt;
-    if (s.timer > 0.065) {
+    if (s.timer > 0.12) {
       s.timer = 0;
       const driftDeg = speed > 1.5 ? (Math.atan2(absLat, Math.abs(nextVFwd) + 0.01) * 180) / Math.PI : 0;
       onTelemetry({ speedKmh: speed * 3.6, gear, rpm: Math.round(s.rpm), driftDeg });
     }
   });
 
-  const groundColor = surfaceKey === 'tarmac' ? '#1f2937' : surfaceKey === 'gravel' ? '#78624a' : '#dbeafe';
+  const groundColor = surfaceKey === 'tarmac' ? '#1f2937' : surfaceKey === 'gravel' ? '#7c6244' : '#cbd5e1';
 
   return (
     <>
-      <color attach="background" args={[surfaceKey === 'ice' ? '#0f172a' : '#0b1120']} />
-      <ambientLight intensity={0.75} />
-      <directionalLight position={[40, 60, 30]} intensity={1.35} castShadow />
+      <color attach="background" args={[surfaceKey === 'ice' ? '#1e293b' : '#0f172a']} />
+      <ambientLight intensity={0.95} />
+      <directionalLight position={[30, 50, 20]} intensity={1.2} />
 
-      {/* Main Proving Ground */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[1200, 1200]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[1000, 1000]} />
         <meshStandardMaterial color={groundColor} roughness={0.92} />
       </mesh>
-      <gridHelper args={[600, 120, '#475569', '#1e293b']} position={[0, 0.01, 0]} />
-
-      {/* Runway Lane Markers */}
-      {Array.from({ length: 24 }).map((_, i) => (
-        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, -40 + i * 20]}>
-          <planeGeometry args={[0.45, 7]} />
-          <meshStandardMaterial color="#facc15" />
-        </mesh>
-      ))}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-6, 0.02, 180]}>
-        <planeGeometry args={[0.35, 500]} />
-        <meshStandardMaterial color="#e2e8f0" />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[6, 0.02, 180]}>
-        <planeGeometry args={[0.35, 500]} />
-        <meshStandardMaterial color="#e2e8f0" />
-      </mesh>
+      <gridHelper args={[400, 80, '#475569', '#334155']} position={[0, 0.01, 0]} />
 
       <group ref={carRef}>
         <CarModel
@@ -289,7 +343,6 @@ const padStyle = {
   border: '2px solid rgba(255,255,255,0.28)',
   color: '#fff',
   fontWeight: 800,
-  letterSpacing: 1,
   cursor: 'pointer',
 };
 
@@ -301,7 +354,6 @@ export default function App() {
 
   const tireAudio = useMemo(() => new TireAudioEngine(), []);
   const engineAudio = EngineAudio();
-
   const vehicle = VEHICLES.find((v) => v.id === vehicleId) || VEHICLES[0];
 
   const bindControl = (key) => ({
@@ -312,10 +364,7 @@ export default function App() {
       engineAudio.unlock();
       controlsRef.current[key] = 1;
     },
-    onPointerUp: (e) => {
-      e.preventDefault();
-      controlsRef.current[key] = 0;
-    },
+    onPointerUp: (e) => { e.preventDefault(); controlsRef.current[key] = 0; },
     onPointerCancel: () => { controlsRef.current[key] = 0; },
     onContextMenu: (e) => e.preventDefault(),
   });
@@ -326,7 +375,7 @@ export default function App() {
       fontFamily: 'system-ui, -apple-system, sans-serif',
       userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'none',
     }}>
-      <Canvas shadows camera={{ position: [0, 5, -10], fov: 56 }}>
+      <Canvas dpr={[1, 1.25]} gl={{ antialias: false, powerPreference: 'high-performance' }} camera={{ position: [0, 4.5, -9], fov: 56 }}>
         <ProvingGround
           vehicle={vehicle}
           surfaceKey={surfaceKey}
@@ -337,7 +386,6 @@ export default function App() {
         />
       </Canvas>
 
-      {/* Top HUD */}
       <div style={{ position: 'absolute', top: 10, left: 10, right: 10, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
         <select
           value={vehicleId}
@@ -346,7 +394,6 @@ export default function App() {
         >
           {VEHICLES.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
         </select>
-
         {Object.keys(SURFACES).map((k) => (
           <button
             key={k}
@@ -361,12 +408,10 @@ export default function App() {
         ))}
       </div>
 
-      {/* Telemetry Cluster */}
       <div style={{
         position: 'absolute', top: 62, left: 10,
         background: 'rgba(15,23,42,0.82)', border: '1px solid rgba(148,163,184,0.3)',
-        borderRadius: 10, padding: '8px 12px', display: 'flex', gap: 14, alignItems: 'baseline',
-        pointerEvents: 'none',
+        borderRadius: 10, padding: '8px 12px', display: 'flex', gap: 14, alignItems: 'baseline', pointerEvents: 'none',
       }}>
         <div><span style={{ fontSize: 26, fontWeight: 800 }}>{telemetry.speedKmh.toFixed(0)}</span> <span style={{ fontSize: 11, color: '#94a3b8' }}>km/h</span></div>
         <div><span style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8' }}>G:{telemetry.gear}</span></div>
@@ -374,11 +419,9 @@ export default function App() {
         <div style={{ fontSize: 12, color: telemetry.driftDeg > 8 ? '#fbbf24' : '#94a3b8' }}>Drift {telemetry.driftDeg.toFixed(0)}°</div>
       </div>
 
-      {/* Graphical Touch Controls (Steering Left / Pedals Right) */}
       <div style={{
         position: 'absolute', bottom: 26, left: 16, right: 16,
-        display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end',
-        pointerEvents: 'none',
+        display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', pointerEvents: 'none',
       }}>
         <div style={{ display: 'flex', gap: 12, pointerEvents: 'auto' }}>
           <div {...bindControl('left')} style={{ ...padStyle, width: 74, height: 74, background: 'rgba(15,23,42,0.75)', fontSize: 28 }}>◀</div>
@@ -386,12 +429,10 @@ export default function App() {
         </div>
         <div style={{ display: 'flex', gap: 12, pointerEvents: 'auto', alignItems: 'flex-end' }}>
           <div {...bindControl('brake')} style={{ ...padStyle, width: 70, height: 86, background: 'linear-gradient(180deg, rgba(220,38,38,0.85), rgba(127,29,29,0.9))', fontSize: 11, flexDirection: 'column' }}>
-            <span style={{ fontSize: 20 }}>▼</span>
-            <span>BRK / R</span>
+            <span style={{ fontSize: 20 }}>▼</span><span>BRK / R</span>
           </div>
           <div {...bindControl('throttle')} style={{ ...padStyle, width: 78, height: 118, background: 'linear-gradient(180deg, rgba(22,163,74,0.9), rgba(20,83,45,0.95))', fontSize: 12, flexDirection: 'column' }}>
-            <span style={{ fontSize: 24 }}>▲</span>
-            <span>GAS</span>
+            <span style={{ fontSize: 24 }}>▲</span><span>GAS</span>
           </div>
         </div>
       </div>
