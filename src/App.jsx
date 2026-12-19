@@ -70,7 +70,7 @@ function ProvingGround({ vehicle, surfaceKey, controls, onTelemetry, audio }) {
         <meshStandardMaterial color={groundColor} roughness={0.9} />
       </mesh>
       <gridHelper args={[400, 80, '#475569', '#1e293b']} />
-      <mesh ref={carRef} position={[0, 0.45, 0]}>
+      <group ref={carRef}> position={[0, 0.45, 0]}>
         <boxGeometry args={[1.8, 0.9, 4.1]} />
         <meshStandardMaterial color="#38bdf8" />
       </mesh>
@@ -93,7 +93,7 @@ export default function App() {
 
   return (
     <div style={{ width: '100vw', height: '100dvh', position: 'relative', fontFamily: 'system-ui' }}>
-      <Canvas camera={{ position: [0, 8, 14], fov: 50 }}>
+      <Canvas camera={{ position: [0, 6.5, 18], fov: 50 }}>
         <ProvingGround vehicle={vehicle} surfaceKey={surfaceKey} controls={controls} onTelemetry={setTelemetry} audio={audio} />
       </Canvas>
 
